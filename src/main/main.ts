@@ -58,7 +58,10 @@ interface ServiceState {
 	view: WebContentsView;
 	/** Unread count read from the title (kept even when the badge is disabled) */
 	unread: number;
-	/** URL of the current icon. The sidebar shows `config.icon`, its saved copy, when there is one */
+	/**
+	 * URL of the current icon. The sidebar shows it while the page is available, so changes
+	 * such as Slack's unread dot show up. `config.icon`, its saved copy, is shown while offline
+	 */
 	icon?: string;
 	/** The page failed to load (e.g. offline), so the offline notice is shown instead */
 	failed: boolean;
@@ -426,6 +429,8 @@ function setFailed( state: ServiceState, failed: boolean ): void {
 	if ( state.failed !== failed ) {
 		state.failed = failed;
 		updateContentViews();
+		// The sidebar switches between the live icon and its saved copy
+		pushSidebarState();
 	}
 }
 
@@ -1039,6 +1044,17 @@ function stopPolling( state: ServiceState ): void {
 	}
 }
 
+/**
+ * The live icon reflects the page's current state (e.g. Slack adds a dot to its favicon
+ * for unread messages), so prefer it. The saved copy is for when the page is not available
+ */
+function iconOf( state: ServiceState ): string | undefined {
+	if ( state.failed ) {
+		return state.config.icon ?? state.icon;
+	}
+	return state.icon ?? state.config.icon;
+}
+
 function badgeOf( state: ServiceState ): number {
 	return state.config.badge ? state.unread : 0;
 }
@@ -1051,7 +1067,7 @@ function pushSidebarState(): void {
 		id: state.config.id,
 		name: state.config.name,
 		color: state.type.color,
-		icon: state.config.icon ?? state.icon,
+		icon: iconOf( state ),
 		badge: badgeOf( state ),
 		active: state.config.id === activeId,
 	} ) );
