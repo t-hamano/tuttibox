@@ -66,6 +66,10 @@ interface ServiceState {
 	/** The page failed to load (e.g. offline), so the offline notice is shown instead */
 	failed: boolean;
 	pollTimer?: ReturnType< typeof setInterval >;
+	/** Pending check of whether the page has started (see `ServiceType.readyScript`) */
+	readyTimer?: ReturnType< typeof setTimeout >;
+	/** Delay until the next check, doubled each time the page has not started */
+	readyDelay: number;
 }
 
 /** Display data sent to the sidebar */
@@ -312,7 +316,7 @@ function createServiceView( config: ServiceConfig ): ServiceState | undefined {
 	view.setVisible( false );
 	win!.contentView.addChildView( view );
 
-	const state: ServiceState = { config, type, view, unread: 0, icon: type.icon, failed: false };
+	const state: ServiceState = { config, type, view, unread: 0, icon: type.icon, failed: false, readyDelay: READY_CHECK_DELAY };
 	states.push( state );
 	startPolling( state );
 
@@ -321,6 +325,7 @@ function createServiceView( config: ServiceConfig ): ServiceState | undefined {
 
 	wc.on( 'did-finish-load', () => {
 		runCustomJs( state );
+		scheduleReadyCheck( state );
 	} );
 
 	wc.on( 'page-title-updated', ( _event, title ) => {
@@ -432,6 +437,46 @@ function setFailed( state: ServiceState, failed: boolean ): void {
 		// The sidebar switches between the live icon and its saved copy
 		pushSidebarState();
 	}
+}
+
+/** First wait before checking whether a loaded page has started, in milliseconds */
+const READY_CHECK_DELAY = 20_000;
+const READY_CHECK_MAX_DELAY = 5 * 60_000;
+
+/**
+ * Check a while after the page loads whether the app on it has started, and reload it
+ * if not. Some pages (e.g. Slack) load from their offline cache when the network is not
+ * ready yet right after the computer starts, and then never start while they are hidden
+ */
+function scheduleReadyCheck( state: ServiceState ): void {
+	const { readyScript } = state.type;
+	if ( ! readyScript ) {
+		return;
+	}
+	clearTimeout( state.readyTimer );
+	state.readyTimer = setTimeout( async () => {
+		state.readyTimer = undefined;
+		const wc = state.view.webContents;
+		// Failed loads are retried by the offline notice instead
+		if ( ! states.includes( state ) || wc.isDestroyed() || wc.isLoading() || state.failed ) {
+			return;
+		}
+		let ready: unknown = true;
+		try {
+			ready = await wc.executeJavaScript( readyScript );
+		} catch {
+			// The page navigated away meanwhile; its next load schedules a new check
+			return;
+		}
+		if ( ready ) {
+			state.readyDelay = READY_CHECK_DELAY;
+			return;
+		}
+		state.readyDelay = Math.min( state.readyDelay * 2, READY_CHECK_MAX_DELAY );
+		if ( ! wc.isDestroyed() ) {
+			wc.reload();
+		}
+	}, state.readyDelay );
 }
 
 /** Reload the services whose page failed to load */
@@ -648,6 +693,7 @@ async function removeService( id: string ): Promise< void > {
 /** Remove a service's view and delete its login session */
 function destroyService( state: ServiceState ): void {
 	stopPolling( state );
+	clearTimeout( state.readyTimer );
 	states.splice( states.indexOf( state ), 1 );
 	win?.contentView.removeChildView( state.view );
 	const ses = state.view.webContents.session;

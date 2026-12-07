@@ -27,6 +27,13 @@ export interface ServiceType {
 	 * so the count is not shown twice next to the sidebar badge.
 	 */
 	icon?: string;
+	/**
+	 * JavaScript expression run in the page after it loads, which is true once the app
+	 * has started. The page is reloaded while it is false. Set this for services whose page
+	 * can load without starting the app, e.g. from its offline cache when the network
+	 * is not ready yet right after the computer starts.
+	 */
+	readyScript?: string;
 }
 
 /** Treat the first "(number)" in the title as the unread count */
@@ -48,6 +55,20 @@ const slackMentionScript = `( () => {
 	}
 	return [ ...document.querySelectorAll( '.p-channel_sidebar__badge' ) ]
 		.reduce( ( sum, badge ) => sum + count( badge ), 0 );
+} )()`;
+
+/**
+ * Whether Slack has started. Slack loads its page from its offline cache even without
+ * a network connection, and the page then stays empty until it is shown.
+ * Pages other than Slack's app (e.g. the sign-in page) count as started.
+ */
+const slackReadyScript = `( () => {
+	if ( location.hostname !== 'app.slack.com' ) {
+		return true;
+	}
+	return !! document.querySelector(
+		'.p-client_container, .p-workspace_layout, .p-channel_sidebar, [data-qa="tab_rail_activity_button"]'
+	);
 } )()`;
 
 /**
@@ -99,6 +120,7 @@ export const serviceTypes: ServiceType[] = [
 		parseBadge: ( result ) => Number( result ) || 0,
 		// Slack's badges change without changing the page title
 		defaultPollInterval: 5,
+		readyScript: slackReadyScript,
 	},
 	{
 		type: 'google-calendar',
